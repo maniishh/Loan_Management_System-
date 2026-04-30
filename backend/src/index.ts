@@ -11,18 +11,29 @@ import applicationRoutes from './routes/applications';
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-// Connect DB
 connectDB();
 
-// Middleware — allow all origins (fix for dev)
-app.use(cors({ origin: true, credentials: true }));
+// Allow all origins — handles localhost dev + any Vercel/Render deployment
+app.use(cors({
+  origin: (origin, callback) => {
+    // Allow requests with no origin (mobile apps, curl, Postman)
+    if (!origin) return callback(null, true);
+    // Allow all origins
+    return callback(null, true);
+  },
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+}));
+
+// Handle preflight requests for all routes
+app.options('*', cors());
+
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// Static files for uploads
 app.use('/uploads', express.static(path.join(process.cwd(), 'uploads')));
 
-// Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/applications', applicationRoutes);
 
