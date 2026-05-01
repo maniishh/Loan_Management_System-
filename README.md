@@ -138,7 +138,7 @@ Created user: sanction@lms.com (sanction)
 Created user: disbursement@lms.com (disbursement)
 Created user: collection@lms.com (collection)
 Created user: borrower@lms.com (borrower)
-✅ Seed complete!
+Seed complete!
 ```
 
 **Start the backend server:**
