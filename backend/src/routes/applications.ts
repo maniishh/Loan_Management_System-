@@ -8,6 +8,7 @@ import {
   uploadSalarySlip,
   applyLoan,
   getMyApplication,
+  getMyApplications,
   getLeads,
   getAppliedLoans,
   sanctionLoan,
@@ -21,7 +22,6 @@ import {
 
 const router = Router();
 
-// Multer config
 const uploadDir = process.env.UPLOAD_DIR || 'uploads';
 if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
 
@@ -35,24 +35,18 @@ const storage = multer.diskStorage({
 
 const fileFilter = (_req: Express.Request, file: Express.Multer.File, cb: multer.FileFilterCallback) => {
   const allowed = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'];
-  if (allowed.includes(file.mimetype)) {
-    cb(null, true);
-  } else {
-    cb(new Error('Only PDF, JPG, and PNG files are allowed'));
-  }
+  if (allowed.includes(file.mimetype)) cb(null, true);
+  else cb(new Error('Only PDF, JPG, and PNG files are allowed'));
 };
 
-const upload = multer({
-  storage,
-  fileFilter,
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB
-});
+const upload = multer({ storage, fileFilter, limits: { fileSize: 5 * 1024 * 1024 } });
 
 // BORROWER routes
 router.post('/personal-details', authenticate, authorize('borrower'), savePersonalDetails);
 router.post('/upload-salary-slip', authenticate, authorize('borrower'), upload.single('salarySlip'), uploadSalarySlip);
 router.post('/apply', authenticate, authorize('borrower'), applyLoan);
 router.get('/my', authenticate, authorize('borrower'), getMyApplication);
+router.get('/my-all', authenticate, authorize('borrower'), getMyApplications); // NEW — all loans + history
 
 // SALES routes
 router.get('/leads', authenticate, authorize('sales', 'admin'), getLeads);
