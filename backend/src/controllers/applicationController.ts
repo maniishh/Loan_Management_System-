@@ -1,8 +1,10 @@
 import { Response } from 'express';
-import path from 'path';
 import Application from '../models/Application';
 import { AuthRequest } from '../middleware/auth';
 import { runBRE, calculateLoan } from '../utils/bre';
+
+// Active statuses — borrower cannot apply for new loan while any of these exist
+const ACTIVE_STATUSES = ['incomplete', 'applied', 'sanctioned', 'disbursed'];
 
 // BORROWER: Save personal details + run BRE
 export const savePersonalDetails = async (req: AuthRequest, res: Response): Promise<void> => {
@@ -26,30 +28,41 @@ export const savePersonalDetails = async (req: AuthRequest, res: Response): Prom
       return;
     }
 
-    // Upsert: one application per borrower in incomplete state
-    let application = await Application.findOne({
+    // Block if borrower already has an active loan in progress
+    const activeLoan = await Application.findOne({
       borrower: req.user!.id,
-      status: 'incomplete',
+      status: { $in: ACTIVE_STATUSES },
     });
 
-    if (application) {
-      application.fullName = fullName;
-      application.pan = pan.toUpperCase();
-      application.dateOfBirth = new Date(dateOfBirth);
-      application.monthlySalary = Number(monthlySalary);
-      application.employmentMode = employmentMode;
-      await application.save();
-    } else {
-      application = await Application.create({
-        borrower: req.user!.id,
-        fullName,
-        pan: pan.toUpperCase(),
-        dateOfBirth: new Date(dateOfBirth),
-        monthlySalary: Number(monthlySalary),
-        employmentMode,
-        status: 'incomplete',
+    if (activeLoan) {
+      // If it's incomplete, allow editing it (upsert)
+      if (activeLoan.status === 'incomplete') {
+        activeLoan.fullName = fullName;
+        activeLoan.pan = pan.toUpperCase();
+        activeLoan.dateOfBirth = new Date(dateOfBirth);
+        activeLoan.monthlySalary = Number(monthlySalary);
+        activeLoan.employmentMode = employmentMode;
+        await activeLoan.save();
+        res.json({ message: 'Personal details saved', application: activeLoan });
+        return;
+      }
+      // Otherwise block
+      res.status(400).json({
+        message: `You already have an active loan (status: ${activeLoan.status}). You can only apply for a new loan after your current loan is fully closed or rejected.`,
       });
+      return;
     }
+
+    // No active loan — create a fresh application
+    const application = await Application.create({
+      borrower: req.user!.id,
+      fullName,
+      pan: pan.toUpperCase(),
+      dateOfBirth: new Date(dateOfBirth),
+      monthlySalary: Number(monthlySalary),
+      employmentMode,
+      status: 'incomplete',
+    });
 
     res.json({ message: 'Personal details saved', application });
   } catch (err) {
@@ -137,7 +150,7 @@ export const applyLoan = async (req: AuthRequest, res: Response): Promise<void> 
   }
 };
 
-// BORROWER: Get own application status
+// BORROWER: Get latest active application
 export const getMyApplication = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const application = await Application.findOne({ borrower: req.user!.id })
@@ -155,7 +168,23 @@ export const getMyApplication = async (req: AuthRequest, res: Response): Promise
   }
 };
 
-// SALES: Get leads (users with no application or incomplete application)
+// BORROWER: Get ALL applications (for loan history)
+export const getMyApplications = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const applications = await Application.find({ borrower: req.user!.id })
+      .sort({ createdAt: -1 })
+      .populate('borrower', 'name email');
+
+    // Check if borrower can apply for a new loan
+    const hasActiveLoan = applications.some(a => ACTIVE_STATUSES.includes(a.status));
+
+    res.json({ applications, canApplyNew: !hasActiveLoan });
+  } catch (err) {
+    res.status(500).json({ message: 'Server error', error: err });
+  }
+};
+
+// SALES: Get leads
 export const getLeads = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const User = (await import('../models/User')).default;
@@ -298,7 +327,6 @@ export const recordPayment = async (req: AuthRequest, res: Response): Promise<vo
       return;
     }
 
-    // Check UTR uniqueness globally
     const existingUTR = await Application.findOne({ 'payments.utrNumber': utrNumber });
     if (existingUTR) {
       res.status(409).json({ message: 'UTR number already used. Each payment must have a unique UTR.' });
@@ -340,7 +368,6 @@ export const recordPayment = async (req: AuthRequest, res: Response): Promise<vo
 
     application.totalPaid += paymentAmount;
 
-    // Auto-close if fully paid
     if (application.totalPaid >= (application.totalRepayment || 0)) {
       application.status = 'closed';
     }
@@ -370,7 +397,7 @@ export const getAllApplications = async (req: AuthRequest, res: Response): Promi
   }
 };
 
-// Get a single application by ID
+// Get single application by ID
 export const getApplicationById = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const application = await Application.findById(req.params.id)
